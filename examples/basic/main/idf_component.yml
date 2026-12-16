@@ -1,0 +1,4 @@
+dependencies:
+  wifi_setup:
+    version: "*"
+    override_path: "../../../components/wifi_setup"

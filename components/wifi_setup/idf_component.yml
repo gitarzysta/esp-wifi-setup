@@ -1,0 +1,16 @@
+version: "0.1.0"
+description: "Wi-Fi station with a setup hotspot for ESP-IDF: a page on an open hotspot lists the networks around and joins one; the network is kept in the Wi-Fi driver's NVS"
+url: "https://github.com/gitarzysta/esp-wifi-setup"
+repository: "https://github.com/gitarzysta/esp-wifi-setup.git"
+repository_info:
+  path: "components/wifi_setup"
+license: "MIT"
+tags:
+  - wifi
+  - provisioning
+  - captive-portal
+  - setup
+dependencies:
+  idf: ">=5.3"
+examples:
+  - path: ../../examples/basic
