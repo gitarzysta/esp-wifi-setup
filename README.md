@@ -15,8 +15,7 @@
   server answers every name with the device, and TCP and UDP to any other
   address are redirected to it (replies carry the address the guest used), so
   http://1.2.3.4/, any 10.10.10.x address or a DNS server fixed in the phone
-  works too, and https
-  is refused at once. Phones' internet checks get "yes", so no login sheet
+  works too, and https is refused at once. Phones' internet checks get "yes", so no login sheet
   pops up and the page stays in a normal browser.
   The page lists the networks around, joins the one picked while the hotspot
   stays up, and shows the device's new address, or why the network did not
