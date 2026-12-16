@@ -7,8 +7,10 @@
  *   round.
  * - With no network saved, when the saved one is not joined within
  *   setup_after_ms, when the BOOT key is held for boot_hold_ms, or on
- *   wifi_setup_open(), the device opens an open hotspot "<prefix>-XXXXXX"
- *   next to its station, at 10.10.X.Y/24 (X.Y from the end of its MAC). On
+ *   wifi_setup_open(), the device opens an open hotspot named after its
+ *   address, e.g. "Radio 10.10.X.Y", next to its station. The address
+ *   is 10.10.X.Y/24 by default, X.Y from the end of its MAC (see
+ *   hotspot_ip and hotspot_mac_octets). On
  *   it, any name or address typed in a browser leads to the setup page (DNS
  *   answers every name with the device; TCP and UDP to other addresses are
  *   redirected to it): it lists the networks around, joins the one picked while
@@ -44,7 +46,12 @@ typedef struct {
 } wifi_setup_field_t;
 
 typedef struct {
-    const char *hotspot_prefix;     /* NULL = "setup" */
+    const char *hotspot_name;       /* the SSID is "<name> <address>", e.g. "Radio 10.10.X.Y";
+                                       NULL = "Setup"; up to 16 characters are used */
+    uint8_t     hotspot_ip[4];      /* the device's address on the hotspot, whose /24 is the
+                                       hotspot's network; all zero = { 10, 10, 0, 1 } */
+    uint8_t     hotspot_mac_octets; /* how many of the address's last octets come from the end
+                                       of the device's MAC: 0, 1 or 2 */
     const char *title;              /* the page's heading; NULL = "Wi-Fi setup" */
     uint32_t    setup_after_ms;     /* open the hotspot if not joined by then; 0 = 30000, UINT32_MAX = never */
     uint32_t    close_after_ms;     /* close it this long after joining; 0 = 60000 */
@@ -57,7 +64,7 @@ typedef struct {
 } wifi_setup_config_t;
 
 /* BOOT is GPIO0 on the ESP32, ESP32-S2 and ESP32-S3; set boot_gpio for others. */
-#define WIFI_SETUP_CONFIG_DEFAULT() { .boot_gpio = 0 }
+#define WIFI_SETUP_CONFIG_DEFAULT() { .boot_gpio = 0, .hotspot_mac_octets = 2 }
 
 /*
  * Initialises netif, the default event loop (either may exist already),
@@ -77,7 +84,7 @@ void wifi_setup_sta_ip(char *out, size_t len);
 /* Opens the setup hotspot now. */
 void wifi_setup_open(void);
 bool wifi_setup_hotspot_active(void);
-/* The hotspot's name, "" before it was first opened. */
+/* The hotspot's name (SSID), "" before it was first opened. */
 const char *wifi_setup_hotspot_name(void);
 
 #ifdef __cplusplus

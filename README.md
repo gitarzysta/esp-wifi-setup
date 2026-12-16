@@ -8,9 +8,14 @@
   shares it.
 - With no network saved, when the saved one is not joined within 30 s, when
   BOOT is held for 3 s, or on `wifi_setup_open()`, the device opens an open
-  hotspot `<prefix>-XXXXXX` next to its station.
-- The hotspot is 10.10.X.Y/24, with X.Y from the end of the device's MAC, so
-  two devices, or a home network on 10.10.10.x, do not meet.
+  hotspot named after its address, e.g. `Radio 10.10.X.Y`, next to its
+  station, so the name says what to type in the browser.
+- The address is 10.10.X.Y/24 by default, X.Y from the end of the device's
+  MAC, so two devices, or a home network on the same /24, are unlikely to
+  meet. `hotspot_ip` sets the address (and with it the /24), and
+  `hotspot_mac_octets` how many of its last octets come from the MAC: 0
+  (the address as given), 1 (only the last octet) or 2 (the last two, 10.10.X.Y,
+  the default). Without `hotspot_ip` the base address is `{ 10, 10, 0, 1 }`.
 - On the hotspot, any name and any address leads to the setup page:
   - DNS: every name is answered with the device's address, whichever DNS
     server the guest asks (one fixed in the phone included).
@@ -53,7 +58,7 @@ and `REQUIRES wifi_setup` in the component that uses it.
 
 ESP_ERROR_CHECK(nvs_flash_init());
 wifi_setup_config_t cfg = WIFI_SETUP_CONFIG_DEFAULT();
-cfg.hotspot_prefix = "radio";          /* hotspot "radio-A1B2C3" */
+cfg.hotspot_name = "Radio";            /* hotspot "Radio 10.10.X.Y" */
 cfg.title = "Radio setup";
 ESP_ERROR_CHECK(wifi_setup_start(&cfg));
 wifi_setup_wait_ip(portMAX_DELAY);

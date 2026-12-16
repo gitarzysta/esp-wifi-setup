@@ -238,7 +238,12 @@ esp_err_t wifi_setup_start(const wifi_setup_config_t *cfg)
         return ESP_ERR_INVALID_STATE;
     }
     s_cfg = *cfg;
-    if (!s_cfg.hotspot_prefix) s_cfg.hotspot_prefix = "setup";
+    if (!s_cfg.hotspot_name) s_cfg.hotspot_name = "Setup";
+    if (!(s_cfg.hotspot_ip[0] | s_cfg.hotspot_ip[1] | s_cfg.hotspot_ip[2] | s_cfg.hotspot_ip[3])) {
+        static const uint8_t def[4] = { 10, 10, 0, 1 };
+        memcpy(s_cfg.hotspot_ip, def, 4);
+    }
+    if (s_cfg.hotspot_mac_octets > 2) s_cfg.hotspot_mac_octets = 2;
     if (!s_cfg.title) s_cfg.title = "Wi-Fi setup";
     if (!s_cfg.setup_after_ms) s_cfg.setup_after_ms = 30000;
     if (!s_cfg.close_after_ms) s_cfg.close_after_ms = 60000;

@@ -1,5 +1,5 @@
 /*
- * Joins the saved network, or opens the hotspot "demo-XXXXXX" with the
+ * Joins the saved network, or opens the hotspot "Demo 10.10.X.Y" with the
  * setup page, which also asks for a device name.
  *
  * SPDX-License-Identifier: MIT
@@ -32,7 +32,7 @@ void app_main(void)
           .get = name_get, .set = name_set },
     };
     wifi_setup_config_t cfg = WIFI_SETUP_CONFIG_DEFAULT();
-    cfg.hotspot_prefix = "demo";
+    cfg.hotspot_name = "Demo";
     cfg.title = "Demo setup";
     cfg.fields = fields;
     cfg.n_fields = 1;

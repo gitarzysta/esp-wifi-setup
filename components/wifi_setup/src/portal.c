@@ -309,21 +309,29 @@ static void start_httpd(void)
 #endif
 }
 
-/* The hotspot is 10.10.X.Y/24, X.Y from the end of its MAC, so two devices,
- * or a home network on 10.10.10.x, do not meet. Every other address, in the
- * subnet or not, reaches the device through the catch-all. */
-static void set_address(const uint8_t *mac)
+/* The hotspot's address: hotspot_ip with its last hotspot_mac_octets
+ * octets taken from the end of the MAC (10.10.X.Y/24 by default), so two
+ * devices, or a home network on the same /24, are unlikely to meet. The last
+ * octet avoids 0 and 255. Every other address, in the /24 or not, reaches
+ * the device through the catch-all. */
+static void set_address(const wifi_setup_config_t *cfg, const uint8_t *mac, uint8_t *a)
 {
-    uint8_t x = mac[4];
-    uint8_t y = mac[5] == 0 ? 1 : mac[5] == 255 ? 254 : mac[5];
+    memcpy(a, cfg->hotspot_ip, 4);
+    if (cfg->hotspot_mac_octets >= 1) {
+        a[3] = mac[5];
+    }
+    if (cfg->hotspot_mac_octets >= 2) {
+        a[2] = mac[4];
+    }
+    a[3] = a[3] == 0 ? 1 : a[3] == 255 ? 254 : a[3];
     esp_netif_ip_info_t ip;
-    esp_netif_set_ip4_addr(&ip.ip, 10, 10, x, y);
-    esp_netif_set_ip4_addr(&ip.gw, 10, 10, x, y);
+    esp_netif_set_ip4_addr(&ip.ip, a[0], a[1], a[2], a[3]);
+    esp_netif_set_ip4_addr(&ip.gw, a[0], a[1], a[2], a[3]);
     esp_netif_set_ip4_addr(&ip.netmask, 255, 255, 255, 0);
     dhcps_lease_t lease = { .enable = true };
-    uint8_t first = y < 128 ? 130 : 10;
-    IP4_ADDR(&lease.start_ip, 10, 10, x, first);
-    IP4_ADDR(&lease.end_ip, 10, 10, x, first + 50);
+    uint8_t first = a[3] < 128 ? 130 : 10;      /* 51 addresses away from the device's */
+    IP4_ADDR(&lease.start_ip, a[0], a[1], a[2], first);
+    IP4_ADDR(&lease.end_ip, a[0], a[1], a[2], first + 50);
     dhcps_offer_t offer = OFFER_DNS;            /* the device is the guests' DNS server */
     esp_netif_dhcps_stop(s_ap);
     esp_netif_set_ip_info(s_ap, &ip);
@@ -333,7 +341,6 @@ static void set_address(const uint8_t *mac)
     dns.ip.u_addr.ip4 = ip.ip;
     esp_netif_set_dns_info(s_ap, ESP_NETIF_DNS_MAIN, &dns);
     esp_netif_dhcps_start(s_ap);
-    ESP_LOGI(TAG, "hotspot address " IPSTR, IP2STR(&ip.ip));
 }
 
 /* The hotspot's lwIP netif exists from here on. */
@@ -360,8 +367,9 @@ void portal_open(const wifi_setup_config_t *cfg)
         s_ap = esp_netif_create_default_wifi_ap();
         uint8_t mac[6];
         esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
-        snprintf(s_ssid, sizeof(s_ssid), "%.24s-%02X%02X%02X", cfg->hotspot_prefix, mac[3], mac[4], mac[5]);
-        set_address(mac);
+        uint8_t a[4];
+        set_address(cfg, mac, a);
+        snprintf(s_ssid, sizeof(s_ssid), "%.16s %u.%u.%u.%u", cfg->hotspot_name, a[0], a[1], a[2], a[3]);
         esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_AP_START, on_ap_start, NULL);
         esp_event_handler_register(IP_EVENT, IP_EVENT_AP_STAIPASSIGNED, on_ip_assigned, NULL);
     }
