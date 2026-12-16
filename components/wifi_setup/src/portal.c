@@ -295,11 +295,11 @@ static void start_httpd(void)
 }
 
 /* The hotspot is 10.10.X.Y/24, X.Y from the end of its MAC, so two devices,
- * or a home network on 10.10.10.x, do not meet. Any 10.10.10.x address stays outside
- * it and reaches the device through the catch-all like any other address. */
+ * or a home network on 10.10.10.x, do not meet. Every other address, in the
+ * subnet or not, reaches the device through the catch-all. */
 static void set_address(const uint8_t *mac)
 {
-    uint8_t x = mac[4] == 10 ? 11 : mac[4];
+    uint8_t x = mac[4];
     uint8_t y = mac[5] == 0 ? 1 : mac[5] == 255 ? 254 : mac[5];
     esp_netif_ip_info_t ip;
     esp_netif_set_ip4_addr(&ip.ip, 10, 10, x, y);

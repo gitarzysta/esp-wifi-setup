@@ -13,7 +13,9 @@
   two devices, or a home network on 10.10.10.x, do not meet.
 - On the hotspot, any name and any address leads to the setup page: a DNS
   server answers every name with the device, and TCP and UDP to any other
-  address are redirected to it (replies carry the address the guest used), so
+  address are redirected to it (replies carry the address the guest used;
+  inside the hotspot's subnet the device answers ARP for every address but
+  the guests' own), so
   http://1.2.3.4/, any 10.10.10.x address or a DNS server fixed in the phone
   works too, and https is refused at once. Phones' internet checks get "yes", so no login sheet
   pops up and the page stays in a normal browser.

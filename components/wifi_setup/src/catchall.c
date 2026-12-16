@@ -6,8 +6,10 @@
  * device's replies carry the address the guest wrote to on the way out, so
  * http://1.2.3.4/ opens the setup page and a DNS server set in the phone
  * gets the hotspot's DNS answers. HTTPS to anywhere meets a closed port and
- * is refused at once. Works on the lwIP netif of the hotspot, by wrapping
- * its input and output functions.
+ * is refused at once. The device also answers ARP for every address of the
+ * hotspot's subnet but the guests' own, so an address there that is not the
+ * device's reaches it too. Works on the lwIP netif of the hotspot, by
+ * wrapping its input and output functions.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -23,6 +25,7 @@
 #include "catchall.h"
 
 #define SLOTS   48      /* connections remembered */
+#define GUESTS  16      /* guest addresses remembered */
 #define PROTO_TCP 6
 #define PROTO_UDP 17
 
@@ -39,6 +42,8 @@ static netif_input_fn s_input;
 static netif_output_fn s_output;
 static slot_t s_slot[SLOTS];
 static uint32_t s_clock;
+static uint32_t s_guest[GUESTS];
+static int s_guest_next;
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 
 /* RFC 1624 incremental update of a ones' complement checksum, for a 32-bit
@@ -86,9 +91,82 @@ static bool foreign(uint32_t addr, uint32_t self, uint32_t mask)
            first < 224 && first != 127;
 }
 
+static void guest_seen(uint32_t addr)
+{
+    portENTER_CRITICAL(&s_lock);
+    bool known = false;
+    for (int i = 0; i < GUESTS && !known; i++) {
+        known = s_guest[i] == addr;
+    }
+    if (!known) {
+        s_guest[s_guest_next] = addr;
+        s_guest_next = (s_guest_next + 1) % GUESTS;
+    }
+    portEXIT_CRITICAL(&s_lock);
+}
+
+static bool is_guest(uint32_t addr)
+{
+    bool known = false;
+    portENTER_CRITICAL(&s_lock);
+    for (int i = 0; i < GUESTS && !known; i++) {
+        known = s_guest[i] == addr;
+    }
+    portEXIT_CRITICAL(&s_lock);
+    return known;
+}
+
+/* An ARP request for an address of the subnet that is neither the device's
+ * (lwIP answers that) nor a guest's gets the device's MAC as the answer.
+ * Requests with no sender address (a guest probing the address it was
+ * given) and announcements are left alone. Returns true when answered. */
+static bool arp_answer(struct pbuf *p, struct netif *nif)
+{
+    uint8_t *a = (uint8_t *)p->payload + SIZEOF_ETH_HDR;
+    if (p->len < SIZEOF_ETH_HDR + 28 || a[0] != 0 || a[1] != 1 || a[2] != 0x08 || a[3] != 0 ||
+        a[4] != 6 || a[5] != 4 || a[6] != 0 || a[7] != 1) {
+        return false;   /* not an Ethernet/IPv4 request */
+    }
+    uint32_t sender, target, self = ip4_addr_get_u32(netif_ip4_addr(nif));
+    uint32_t mask = ip4_addr_get_u32(netif_ip4_netmask(nif));
+    memcpy(&sender, a + 14, 4);
+    memcpy(&target, a + 24, 4);
+    if (sender == 0) {
+        return false;
+    }
+    guest_seen(sender);
+    if (target == sender || target == self || (target & mask) != (self & mask) ||
+        target == (self | ~mask) || target == (self & mask) || is_guest(target)) {
+        return false;
+    }
+    struct pbuf *r = pbuf_alloc(PBUF_RAW, SIZEOF_ETH_HDR + 28, PBUF_RAM);
+    if (!r) {
+        return false;
+    }
+    uint8_t *e = r->payload, *b = e + SIZEOF_ETH_HDR;
+    memcpy(e, (uint8_t *)p->payload + 6, 6);    /* to the asker */
+    memcpy(e + 6, nif->hwaddr, 6);
+    e[12] = 0x08;
+    e[13] = 0x06;
+    memcpy(b, a, 6);                            /* same hardware and protocol types */
+    b[6] = 0;
+    b[7] = 2;                                   /* reply */
+    memcpy(b + 8, nif->hwaddr, 6);              /* target's MAC: ours */
+    memcpy(b + 14, &target, 4);
+    memcpy(b + 18, a + 8, 6);                   /* back to the asker */
+    memcpy(b + 24, &sender, 4);
+    nif->linkoutput(nif, r);
+    pbuf_free(r);
+    return true;
+}
+
 static err_t on_input(struct pbuf *p, struct netif *nif)
 {
     uint8_t *eth = p->payload;
+    if (p->len >= SIZEOF_ETH_HDR && eth[12] == 0x08 && eth[13] == 0x06 && arp_answer(p, nif)) {
+        pbuf_free(p);
+        return ERR_OK;
+    }
     if (p->len >= SIZEOF_ETH_HDR + IP_HLEN && eth[12] == 0x08 && eth[13] == 0x00) {
         uint8_t *ip = eth + SIZEOF_ETH_HDR;
         int len = p->len - SIZEOF_ETH_HDR;
@@ -97,6 +175,10 @@ static err_t on_input(struct pbuf *p, struct netif *nif)
         uint32_t dst, srcip, self = ip4_addr_get_u32(netif_ip4_addr(nif));
         memcpy(&dst, ip + 16, 4);
         memcpy(&srcip, ip + 12, 4);
+        if (srcip && (srcip & ip4_addr_get_u32(netif_ip4_netmask(nif))) ==
+                         (self & ip4_addr_get_u32(netif_ip4_netmask(nif)))) {
+            guest_seen(srcip);
+        }
         if ((ip[9] == PROTO_TCP || ip[9] == PROTO_UDP) && (frag & 0x1fff) == 0 && len >= hl + 4 &&
             foreign(dst, self, ip4_addr_get_u32(netif_ip4_netmask(nif)))) {
             uint16_t port;
@@ -160,6 +242,7 @@ void catchall_start(esp_netif_t *ap)
         return;
     }
     memset(s_slot, 0, sizeof(s_slot));
+    memset(s_guest, 0, sizeof(s_guest));
     s_netif = nif;
     s_input = nif->input;
     s_output = nif->output;
