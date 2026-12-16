@@ -1,0 +1,18 @@
+menu "Wi-Fi setup"
+
+    config WIFI_SETUP_HTTPS
+        bool "Serve the setup page over https too"
+        default n
+        select ESP_HTTPS_SERVER_ENABLE
+        select MBEDTLS_TLS_SERVER
+        help
+            Also serves the setup page on port 443 of the hotspot, with a
+            self-signed certificate for the hotspot's address that the
+            device makes on first use (EC P-256, valid until 2055) and keeps
+            in NVS. Browsers still warn about it, and sites that insist on
+            https (HSTS) cannot be opened through it at all, so this only
+            helps someone typing https:// and the device's address. Costs
+            about 40 KB of RAM per https connection while the hotspot is
+            open, and flash for the TLS server.
+
+endmenu
