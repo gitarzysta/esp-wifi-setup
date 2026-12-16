@@ -9,9 +9,15 @@
 - With no network saved, when the saved one is not joined within 30 s, when
   BOOT is held for 3 s, or on `wifi_setup_open()`, the device opens an open
   hotspot `<prefix>-XXXXXX` next to its station.
-- On the hotspot, any address in a browser leads to the setup page. A DNS
-  server answers every name with the device, and phones' internet checks get
-  "yes", so no login sheet pops up and the page stays in a normal browser.
+- The hotspot is 10.10.X.Y/24, with X.Y from the end of the device's MAC, so
+  two devices, or a home network on 10.10.10.x, do not meet.
+- On the hotspot, any name and any address leads to the setup page: a DNS
+  server answers every name with the device, and TCP and UDP to any other
+  address are redirected to it (replies carry the address the guest used), so
+  http://1.2.3.4/, any 10.10.10.x address or a DNS server fixed in the phone
+  works too, and https
+  is refused at once. Phones' internet checks get "yes", so no login sheet
+  pops up and the page stays in a normal browser.
   The page lists the networks around, joins the one picked while the hotspot
   stays up, and shows the device's new address, or why the network did not
   take (wrong password, not found). In that case the network saved before is

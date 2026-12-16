@@ -9,6 +9,8 @@
 #include <sys/param.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "dhcpserver/dhcpserver.h"
+#include "esp_event.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -16,6 +18,7 @@
 #include "esp_wifi.h"
 #include "lwip/sockets.h"
 #include "cJSON.h"
+#include "catchall.h"
 #include "portal.h"
 #include "wifi_setup.h"
 
@@ -291,6 +294,41 @@ static void start_httpd(void)
     }
 }
 
+/* The hotspot is 10.10.X.Y/24, X.Y from the end of its MAC, so two devices,
+ * or a home network on 10.10.10.x, do not meet. Any 10.10.10.x address stays outside
+ * it and reaches the device through the catch-all like any other address. */
+static void set_address(const uint8_t *mac)
+{
+    uint8_t x = mac[4] == 10 ? 11 : mac[4];
+    uint8_t y = mac[5] == 0 ? 1 : mac[5] == 255 ? 254 : mac[5];
+    esp_netif_ip_info_t ip;
+    esp_netif_set_ip4_addr(&ip.ip, 10, 10, x, y);
+    esp_netif_set_ip4_addr(&ip.gw, 10, 10, x, y);
+    esp_netif_set_ip4_addr(&ip.netmask, 255, 255, 255, 0);
+    dhcps_lease_t lease = { .enable = true };
+    uint8_t first = y < 128 ? 130 : 10;
+    IP4_ADDR(&lease.start_ip, 10, 10, x, first);
+    IP4_ADDR(&lease.end_ip, 10, 10, x, first + 50);
+    dhcps_offer_t offer = OFFER_DNS;            /* the device is the guests' DNS server */
+    esp_netif_dhcps_stop(s_ap);
+    esp_netif_set_ip_info(s_ap, &ip);
+    esp_netif_dhcps_option(s_ap, ESP_NETIF_OP_SET, ESP_NETIF_REQUESTED_IP_ADDRESS, &lease, sizeof(lease));
+    esp_netif_dhcps_option(s_ap, ESP_NETIF_OP_SET, ESP_NETIF_DOMAIN_NAME_SERVER, &offer, sizeof(offer));
+    esp_netif_dns_info_t dns = { .ip.type = ESP_IPADDR_TYPE_V4 };
+    dns.ip.u_addr.ip4 = ip.ip;
+    esp_netif_set_dns_info(s_ap, ESP_NETIF_DNS_MAIN, &dns);
+    esp_netif_dhcps_start(s_ap);
+    ESP_LOGI(TAG, "hotspot address " IPSTR, IP2STR(&ip.ip));
+}
+
+/* The hotspot's lwIP netif exists from here on. */
+static void on_ap_start(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    if (s_active) {
+        catchall_start(s_ap);
+    }
+}
+
 void portal_open(const wifi_setup_config_t *cfg)
 {
     if (s_active) {
@@ -302,6 +340,8 @@ void portal_open(const wifi_setup_config_t *cfg)
         uint8_t mac[6];
         esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
         snprintf(s_ssid, sizeof(s_ssid), "%.24s-%02X%02X%02X", cfg->hotspot_prefix, mac[3], mac[4], mac[5]);
+        set_address(mac);
+        esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_AP_START, on_ap_start, NULL);
     }
     wifi_config_t ap = {
         .ap = {
@@ -334,6 +374,7 @@ void portal_close(void)
     }
     ESP_LOGI(TAG, "closing the hotspot");
     s_active = false;                       /* the DNS task ends within a second */
+    catchall_stop();
     if (s_httpd) {
         httpd_stop(s_httpd);
         s_httpd = NULL;

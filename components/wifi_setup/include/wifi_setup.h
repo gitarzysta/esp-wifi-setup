@@ -8,8 +8,10 @@
  * - With no network saved, when the saved one is not joined within
  *   setup_after_ms, when the BOOT key is held for boot_hold_ms, or on
  *   wifi_setup_open(), the device opens an open hotspot "<prefix>-XXXXXX"
- *   next to its station. On it, any address typed in a browser leads to the
- *   setup page: it lists the networks around, joins the one picked while
+ *   next to its station, at 10.10.X.Y/24 (X.Y from the end of its MAC). On
+ *   it, any name or address typed in a browser leads to the setup page (DNS
+ *   answers every name with the device; TCP and UDP to other addresses are
+ *   redirected to it): it lists the networks around, joins the one picked while
  *   the hotspot stays up and shows the device's new address, or why the
  *   network did not take (and the network saved before is put back). The
  *   page can carry the application's own fields too.
