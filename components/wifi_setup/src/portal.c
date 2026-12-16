@@ -19,7 +19,6 @@
 #include "lwip/sockets.h"
 #include "cJSON.h"
 #include "catchall.h"
-#include "https.h"
 #include "portal.h"
 #include "wifi_setup.h"
 
@@ -31,9 +30,6 @@ extern const char portal_html_end[] asm("_binary_portal_html_end");
 static const wifi_setup_config_t *s_cfg;
 static esp_netif_t *s_ap;
 static httpd_handle_t s_httpd;
-#if CONFIG_WIFI_SETUP_HTTPS
-static httpd_handle_t s_https;
-#endif
 static TaskHandle_t s_dns;
 static volatile bool s_active;
 static char s_ssid[33];
@@ -276,20 +272,6 @@ static esp_err_t probe(httpd_req_t *req)
     return page(req);
 }
 
-static void register_uris(httpd_handle_t h)
-{
-    const httpd_uri_t uris[] = {
-        { .uri = "/",            .method = HTTP_GET,  .handler = page },
-        { .uri = "/api/status",  .method = HTTP_GET,  .handler = status },
-        { .uri = "/api/scan",    .method = HTTP_GET,  .handler = scan },
-        { .uri = "/api/join",    .method = HTTP_POST, .handler = join },
-        { .uri = "/*",           .method = HTTP_GET,  .handler = probe },
-    };
-    for (int i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
-        httpd_register_uri_handler(h, &uris[i]);
-    }
-}
-
 static void start_httpd(void)
 {
     httpd_config_t c = HTTPD_DEFAULT_CONFIG();
@@ -298,15 +280,18 @@ static void start_httpd(void)
     c.lru_purge_enable = true;
     if (httpd_start(&s_httpd, &c) != ESP_OK) {
         ESP_LOGE(TAG, "no web server");
-    } else {
-        register_uris(s_httpd);
+        return;
     }
-#if CONFIG_WIFI_SETUP_HTTPS
-    esp_netif_ip_info_t ip;
-    if (!s_https && esp_netif_get_ip_info(s_ap, &ip) == ESP_OK && https_start(ip.ip.addr, &s_https) == ESP_OK) {
-        register_uris(s_https);
+    const httpd_uri_t uris[] = {
+        { .uri = "/",            .method = HTTP_GET,  .handler = page },
+        { .uri = "/api/status",  .method = HTTP_GET,  .handler = status },
+        { .uri = "/api/scan",    .method = HTTP_GET,  .handler = scan },
+        { .uri = "/api/join",    .method = HTTP_POST, .handler = join },
+        { .uri = "/*",           .method = HTTP_GET,  .handler = probe },
+    };
+    for (int i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
+        httpd_register_uri_handler(s_httpd, &uris[i]);
     }
-#endif
 }
 
 /* The hotspot is 10.10.X.Y/24, X.Y from the end of its MAC, so two devices,
@@ -401,12 +386,6 @@ void portal_close(void)
         httpd_stop(s_httpd);
         s_httpd = NULL;
     }
-#if CONFIG_WIFI_SETUP_HTTPS
-    if (s_https) {
-        https_stop(s_https);
-        s_https = NULL;
-    }
-#endif
     esp_wifi_set_mode(WIFI_MODE_STA);
     portal_set_status("", false);
 }

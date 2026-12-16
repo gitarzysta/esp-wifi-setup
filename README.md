@@ -17,7 +17,7 @@
   - TCP, UDP and ping to any address other than the device's are redirected
     to the device, and its replies carry the address the guest used. So
     http://1.2.3.4/ opens the page, a ping to anywhere is answered, and https
-    is refused at once (no listener on 443), unless the https option is on.
+    is refused at once (no listener on 443).
   - Inside the hotspot's subnet the device answers ARP for every address,
     so those addresses are caught the same way.
   - Left alone: the device's own address, broadcast, multicast and loopback
@@ -63,17 +63,6 @@ Extra fields on the page (`wifi_setup_field_t`) have a key, a label and
 `get`/`set` callbacks; `examples/basic` adds a device name.
 `include/wifi_setup.h` documents every option: timing, the BOOT GPIO
 (`-1` for none), a fallback network for builds that ship with one.
-
-## https (option)
-
-`CONFIG_WIFI_SETUP_HTTPS` (menuconfig, "Wi-Fi setup") also serves the page on
-port 443. On first use each device makes its own EC P-256 key and a
-self-signed certificate for its hotspot address, valid until 2055, and keeps
-them in NVS (namespace `wifi_setup`). Browsers still warn about a self-signed
-certificate, and sites that insist on https (HSTS) cannot be opened through
-the hotspot at all, so this only helps someone who types `https://` and the
-device's address. It costs about 40 KB of RAM per https connection while the
-hotspot is open, and flash for the TLS server. Off by default.
 
 ## Licence
 
