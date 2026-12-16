@@ -11,18 +11,23 @@
   hotspot `<prefix>-XXXXXX` next to its station.
 - The hotspot is 10.10.X.Y/24, with X.Y from the end of the device's MAC, so
   two devices, or a home network on 10.10.10.x, do not meet.
-- On the hotspot, any name and any address leads to the setup page: a DNS
-  server answers every name with the device, and TCP and UDP to any other
-  address are redirected to it (replies carry the address the guest used;
-  inside the hotspot's subnet the device answers ARP for every address but
-  the guests' own), so
-  http://1.2.3.4/, any 10.10.10.x address or a DNS server fixed in the phone
-  works too, and https is refused at once. Phones' internet checks get "yes", so no login sheet
-  pops up and the page stays in a normal browser.
-  The page lists the networks around, joins the one picked while the hotspot
-  stays up, and shows the device's new address, or why the network did not
-  take (wrong password, not found). In that case the network saved before is
-  put back. The application can add its own fields to the page.
+- On the hotspot, any name and any address leads to the setup page:
+  - DNS: every name is answered with the device's address, whichever DNS
+    server the guest asks (one fixed in the phone included).
+  - TCP, UDP and ping to any address other than the device's are redirected
+    to the device, and its replies carry the address the guest used. So
+    http://1.2.3.4/ opens the page, a ping to anywhere is answered, and https
+    is refused at once (no listener on 443).
+  - Inside the hotspot's subnet the device answers ARP for every address,
+    so those addresses are caught the same way.
+  - Left alone: the device's own address, broadcast, multicast and loopback
+    addresses, IP fragments, and the guests' own addresses (learned from
+    DHCP leases, ARP and their traffic), so guests still reach each other.
+    ARP probes without a sender address get no answer, so a guest checking
+    its new address finds it free.
+  - Up to 48 flows are remembered; the least recently used one makes room.
+  - Phones' internet checks over http get "yes", so no login sheet pops up
+    and the page stays in a normal browser.
 - The hotspot closes 60 s after the device joined. Its DNS and web server
   exist only while it is open.
 

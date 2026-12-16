@@ -1,7 +1,7 @@
 /*
  * Every address leads to the device while the hotspot is open.
  *
- * A guest's TCP or UDP packet to an address that is not the hotspot's has
+ * A guest's TCP, UDP or ping packet to an address that is not the hotspot's has
  * its destination rewritten to the hotspot's address on the way in, and the
  * device's replies carry the address the guest wrote to on the way out, so
  * http://1.2.3.4/ opens the setup page and a DNS server set in the phone
@@ -26,11 +26,12 @@
 
 #define SLOTS   48      /* connections remembered */
 #define GUESTS  16      /* guest addresses remembered */
+#define PROTO_ICMP 1
 #define PROTO_TCP 6
 #define PROTO_UDP 17
 
 typedef struct {
-    uint32_t guest;     /* guest address and port, network order */
+    uint32_t guest;     /* guest address and port (or ping id), network order */
     uint16_t port;
     uint8_t  proto;
     uint32_t wrote_to;  /* the address the guest used */
@@ -160,6 +161,33 @@ static bool arp_answer(struct pbuf *p, struct netif *nif)
     return true;
 }
 
+/* Finds what tells a guest's flows apart: for TCP and UDP the guest's port,
+ * for ping the echo identifier. inbound: a packet from the guest (its port
+ * is the source), else one to it. False for anything else: other ICMP
+ * messages and protocols, and fragments, whose later parts carry no port. */
+static bool flow_key(const uint8_t *ip, int len, bool inbound, uint16_t *key)
+{
+    int hl = (ip[0] & 0x0f) * 4;
+    uint16_t frag = (ip[6] << 8) | ip[7];
+    if ((ip[0] >> 4) != 4 || (frag & 0x3fff) != 0 || len < hl + 8) {
+        return false;
+    }
+    switch (ip[9]) {
+    case PROTO_TCP:
+    case PROTO_UDP:
+        memcpy(key, ip + hl + (inbound ? 0 : 2), 2);
+        return true;
+    case PROTO_ICMP:
+        if (ip[hl] != (inbound ? 8 : 0)) {  /* echo request in, echo reply out */
+            return false;
+        }
+        memcpy(key, ip + hl + 4, 2);
+        return true;
+    default:
+        return false;
+    }
+}
+
 static err_t on_input(struct pbuf *p, struct netif *nif)
 {
     uint8_t *eth = p->payload;
@@ -170,33 +198,30 @@ static err_t on_input(struct pbuf *p, struct netif *nif)
     if (p->len >= SIZEOF_ETH_HDR + IP_HLEN && eth[12] == 0x08 && eth[13] == 0x00) {
         uint8_t *ip = eth + SIZEOF_ETH_HDR;
         int len = p->len - SIZEOF_ETH_HDR;
-        int hl = (ip[0] & 0x0f) * 4;
-        uint16_t frag = (ip[6] << 8) | ip[7];
-        uint32_t dst, srcip, self = ip4_addr_get_u32(netif_ip4_addr(nif));
+        uint32_t dst, src, self = ip4_addr_get_u32(netif_ip4_addr(nif));
+        uint32_t mask = ip4_addr_get_u32(netif_ip4_netmask(nif));
+        uint16_t key;
         memcpy(&dst, ip + 16, 4);
-        memcpy(&srcip, ip + 12, 4);
-        if (srcip && (srcip & ip4_addr_get_u32(netif_ip4_netmask(nif))) ==
-                         (self & ip4_addr_get_u32(netif_ip4_netmask(nif)))) {
-            guest_seen(srcip);
+        memcpy(&src, ip + 12, 4);
+        if (src && (src & mask) == (self & mask)) {
+            guest_seen(src);
         }
-        if ((ip[9] == PROTO_TCP || ip[9] == PROTO_UDP) && (frag & 0x1fff) == 0 && len >= hl + 4 &&
-            foreign(dst, self, ip4_addr_get_u32(netif_ip4_netmask(nif)))) {
-            uint16_t port;
-            memcpy(&port, ip + hl, 2);
+        bool to_guest = (dst & mask) == (self & mask) && is_guest(dst);  /* left alone, as its ARP */
+        if (foreign(dst, self, mask) && !to_guest && flow_key(ip, len, true, &key)) {
             portENTER_CRITICAL(&s_lock);
             slot_t *use = &s_slot[0];
             for (int i = 0; i < SLOTS; i++) {
                 slot_t *s = &s_slot[i];
-                if (s->guest == srcip && s->port == port && s->proto == ip[9]) {
+                if (s->guest == src && s->port == key && s->proto == ip[9]) {
                     use = s;
                     break;
                 }
                 if (s->used < use->used) {
-                    use = s;
+                    use = s;    /* the least recently used, unless the flow is known */
                 }
             }
-            use->guest = srcip;
-            use->port = port;
+            use->guest = src;
+            use->port = key;
             use->proto = ip[9];
             use->wrote_to = dst;
             use->used = ++s_clock;
@@ -210,29 +235,32 @@ static err_t on_input(struct pbuf *p, struct netif *nif)
 static err_t on_output(struct netif *nif, struct pbuf *p, const ip4_addr_t *next)
 {
     uint8_t *ip = p->payload;
-    if (p->len >= IP_HLEN && (ip[0] >> 4) == 4 && (ip[9] == PROTO_TCP || ip[9] == PROTO_UDP)) {
-        int hl = (ip[0] & 0x0f) * 4;
+    uint16_t key;
+    if (p->len >= IP_HLEN && flow_key(ip, p->len, false, &key)) {
         uint32_t dst, wrote_to = 0;
-        uint16_t port;
-        if (p->len >= hl + 4) {
-            memcpy(&dst, ip + 16, 4);
-            memcpy(&port, ip + hl + 2, 2);
-            portENTER_CRITICAL(&s_lock);
-            for (int i = 0; i < SLOTS; i++) {
-                slot_t *s = &s_slot[i];
-                if (s->guest == dst && s->port == port && s->proto == ip[9]) {
-                    wrote_to = s->wrote_to;
-                    s->used = ++s_clock;
-                    break;
-                }
+        memcpy(&dst, ip + 16, 4);
+        portENTER_CRITICAL(&s_lock);
+        for (int i = 0; i < SLOTS; i++) {
+            slot_t *s = &s_slot[i];
+            if (s->guest == dst && s->port == key && s->proto == ip[9]) {
+                wrote_to = s->wrote_to;
+                s->used = ++s_clock;
+                break;
             }
-            portEXIT_CRITICAL(&s_lock);
-            if (wrote_to) {
-                rewrite(ip, p->len, true, wrote_to);
-            }
+        }
+        portEXIT_CRITICAL(&s_lock);
+        if (wrote_to) {
+            rewrite(ip, p->len, true, wrote_to);
         }
     }
     return s_output(nif, p, next);
+}
+
+void catchall_guest(uint32_t addr)
+{
+    if (addr) {
+        guest_seen(addr);
+    }
 }
 
 void catchall_start(esp_netif_t *ap)

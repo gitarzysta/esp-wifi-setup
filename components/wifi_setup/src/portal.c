@@ -329,6 +329,12 @@ static void on_ap_start(void *arg, esp_event_base_t base, int32_t id, void *data
     }
 }
 
+static void on_ip_assigned(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    ip_event_ap_staipassigned_t *e = data;
+    catchall_guest(e->ip.addr);
+}
+
 void portal_open(const wifi_setup_config_t *cfg)
 {
     if (s_active) {
@@ -342,6 +348,7 @@ void portal_open(const wifi_setup_config_t *cfg)
         snprintf(s_ssid, sizeof(s_ssid), "%.24s-%02X%02X%02X", cfg->hotspot_prefix, mac[3], mac[4], mac[5]);
         set_address(mac);
         esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_AP_START, on_ap_start, NULL);
+        esp_event_handler_register(IP_EVENT, IP_EVENT_AP_STAIPASSIGNED, on_ip_assigned, NULL);
     }
     wifi_config_t ap = {
         .ap = {
